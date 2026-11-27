@@ -85,34 +85,13 @@ impl Bot {
 
     async fn responder(&self, cmd: &CommandInteraction) -> Result<String, GraphError> {
         let nombre = cmd.data.name.as_str();
+        let consulta = if nombre == "codigo" { opcion(cmd, "numero") } else { opcion(cmd, "nombre") };
         let texto_periodo = opcion(cmd, "periodo");
-        let Some(periodo) = Periodo::parsear(&texto_periodo, hoy()) else {
-            return Ok(format!(
-                "No entendí el período `{texto_periodo}`. Usá algo como `2026-1C`, `2C`, `verano 2027` o `todos`."
-            ));
-        };
-        let clave = format!("{nombre}|{}|{}|{}", uade::plegar(&opcion(cmd, "nombre")), opcion(cmd, "numero"), periodo.etiqueta());
+        let clave = format!("{nombre}|{}|{}|{}", uade::plegar(&consulta), uade::plegar(&texto_periodo), hoy());
         if let Some(t) = self.cacheado(&clave).await {
             return Ok(t);
         }
-        let texto = match nombre {
-            "materia" => {
-                let q = opcion(cmd, "nombre");
-                let res = uade::por_materia(&self.graph, &q, &periodo).await?;
-                uade::texto_materia(&q, &periodo, &res)
-            }
-            "profesor" => {
-                let q = opcion(cmd, "nombre");
-                let res = uade::por_profesor(&self.graph, &q).await?;
-                uade::texto_profesor(&q, &periodo, &res)
-            }
-            "codigo" => {
-                let n = opcion(cmd, "numero");
-                let res = uade::por_codigo(&self.graph, &n).await?;
-                uade::texto_codigo(&n, res.as_ref())
-            }
-            _ => return Ok("Comando desconocido.".into()),
-        };
+        let texto = consultar(&self.graph, nombre, &consulta, &texto_periodo).await?;
         self.guardar(clave, texto.clone()).await;
         Ok(texto)
     }
@@ -196,6 +175,74 @@ impl EventHandler for Handler {
     }
 }
 
+/// Resuelve una consulta y devuelve el texto de respuesta. La usan los
+/// comandos de Discord y el modo consola.
+async fn consultar(graph: &Graph, comando: &str, consulta: &str, texto_periodo: &str) -> Result<String, GraphError> {
+    let Some(periodo) = Periodo::parsear(texto_periodo, hoy()) else {
+        return Ok(format!("No entendí el período `{texto_periodo}`. Usá algo como `2026-1C`, `2C`, `verano 2027` o `todos`."));
+    };
+    Ok(match comando {
+        "materia" => {
+            let res = uade::por_materia(graph, consulta, &periodo).await?;
+            uade::texto_materia(consulta, &periodo, &res)
+        }
+        "profesor" => {
+            let res = uade::por_profesor(graph, consulta).await?;
+            uade::texto_profesor(consulta, &periodo, &res)
+        }
+        "codigo" => {
+            let res = uade::por_codigo(graph, consulta).await?;
+            uade::texto_codigo(consulta, res.as_ref())
+        }
+        _ => "Comando desconocido.".into(),
+    })
+}
+
+/// Modo consola, para operar sin Discord:
+///   uade-profes-bot vincular
+///   uade-profes-bot materia|profesor|codigo "<texto>" [periodo]
+async fn consola(graph: &Graph, args: &[String]) -> i32 {
+    match args[0].as_str() {
+        "vincular" => {
+            let login = match graph.iniciar_login().await {
+                Ok(l) => l,
+                Err(e) => {
+                    eprintln!("{e}");
+                    return 1;
+                }
+            };
+            println!("Entrá a {} e ingresá el código {} con tu cuenta de UADE.", login.url, login.codigo);
+            match graph.completar_login(login).await {
+                Ok(()) => {
+                    println!("Listo, sesión guardada.");
+                    0
+                }
+                Err(e) => {
+                    eprintln!("{e}");
+                    1
+                }
+            }
+        }
+        comando @ ("materia" | "profesor" | "codigo") if args.len() >= 2 => {
+            let periodo = args.get(2).map(String::as_str).unwrap_or("");
+            match consultar(graph, comando, &args[1], periodo).await {
+                Ok(t) => {
+                    println!("{t}");
+                    0
+                }
+                Err(e) => {
+                    eprintln!("{e}");
+                    1
+                }
+            }
+        }
+        _ => {
+            eprintln!("Uso: uade-profes-bot [vincular | materia|profesor|codigo \"<texto>\" [periodo]]");
+            2
+        }
+    }
+}
+
 fn requerida(nombre: &str) -> String {
     std::env::var(nombre).unwrap_or_else(|_| {
         eprintln!("falta la variable de entorno {nombre}");
@@ -205,12 +252,6 @@ fn requerida(nombre: &str) -> String {
 
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() {
-    let token = requerida("DISCORD_TOKEN");
-    let operadores: Vec<u64> = requerida("OPERADORES")
-        .split(',')
-        .filter_map(|s| s.trim().parse().ok())
-        .collect();
-    let guild = std::env::var("GUILD_ID").ok().and_then(|g| g.trim().parse::<u64>().ok()).map(GuildId::new);
     let dir = std::env::var("DATA_DIR").unwrap_or_else(|_| "data".into());
     let tenant = std::env::var("UADE_TENANT_ID").unwrap_or_else(|_| "344979d0-d31d-4c57-8ba0-491aff4acaed".into());
     let client_id = std::env::var("UADE_CLIENT_ID").unwrap_or_else(|_| "d3590ed6-52b3-4102-aeff-aad2292ab01c".into());
@@ -222,6 +263,17 @@ async fn main() {
             std::process::exit(1);
         }
     };
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if !args.is_empty() {
+        std::process::exit(consola(&graph, &args).await);
+    }
+
+    let token = requerida("DISCORD_TOKEN");
+    let operadores: Vec<u64> = requerida("OPERADORES")
+        .split(',')
+        .filter_map(|s| s.trim().parse().ok())
+        .collect();
+    let guild = std::env::var("GUILD_ID").ok().and_then(|g| g.trim().parse::<u64>().ok()).map(GuildId::new);
     let bot = Arc::new(Bot { graph, guild, operadores, cache: Mutex::new(HashMap::new()) });
     let mut cliente = Client::builder(token, GatewayIntents::empty())
         .event_handler(Handler(bot))

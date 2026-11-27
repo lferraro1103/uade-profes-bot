@@ -29,14 +29,29 @@ impl Seccion {
         Some(Seccion::desde_nombre(g["id"].as_str().unwrap_or_default(), &numero, nombre))
     }
 
+    /// Formato habitual: `580383 - 2026-2C - MAÑANA - MIE - PROGRAMACION III`.
+    /// También aparecen variantes como `592786 - 2027- - SIN AULA - ONLINE -
+    /// VIE - SIA-FACE/FARU` o días combinados (`LUN_MAR_MIE_JUE`), así que se
+    /// ubica el día y se toma el turno antes y la materia después.
     pub fn desde_nombre(id: &str, numero: &str, nombre: &str) -> Seccion {
-        let partes: Vec<&str> = nombre.split(" - ").map(str::trim).collect();
-        let (periodo, turno, dia, materia) = if partes.len() >= 5 {
-            (partes[1].to_string(), partes[2].to_string(), partes[3].to_string(), partes[4..].join(" - "))
-        } else {
-            (String::new(), String::new(), String::new(), nombre.trim().to_string())
+        let partes: Vec<&str> = nombre.split(" - ").map(str::trim).filter(|p| !p.is_empty()).collect();
+        let mut seccion = Seccion {
+            id: id.to_string(),
+            numero: numero.to_string(),
+            periodo: String::new(),
+            turno: String::new(),
+            dia: String::new(),
+            materia: nombre.trim().to_string(),
         };
-        Seccion { id: id.to_string(), numero: numero.to_string(), periodo, turno, dia, materia }
+        if partes.len() < 4 {
+            return seccion;
+        }
+        seccion.periodo = partes[1].trim_end_matches('-').trim().to_string();
+        let i_dia = (2..partes.len() - 1).find(|&i| es_dia(partes[i])).unwrap_or(3.min(partes.len() - 2));
+        seccion.dia = partes[i_dia].to_string();
+        seccion.turno = if i_dia > 2 { partes[i_dia - 1].to_string() } else { String::new() };
+        seccion.materia = partes[i_dia + 1..].join(" - ");
+        seccion
     }
 }
 
@@ -87,12 +102,14 @@ impl Periodo {
         None
     }
 
+    /// UADE nombra los períodos `2026-1C`, `2026-2C`, `2026-VERANO` y
+    /// `2026-ANUAL`. Las materias anuales cuentan en los dos cuatrimestres.
     pub fn incluye(&self, periodo_equipo: &str) -> bool {
         let p = periodo_equipo.trim().to_uppercase();
         match self {
             Periodo::Todos => true,
-            Periodo::Cuatrimestre(a, n) => p == format!("{a}-{n}C"),
-            Periodo::Verano(a) => p.starts_with(&a.to_string()) && !p.ends_with("1C") && !p.ends_with("2C"),
+            Periodo::Cuatrimestre(a, n) => p == format!("{a}-{n}C") || p == format!("{a}-ANUAL"),
+            Periodo::Verano(a) => p.starts_with(&a.to_string()) && p.contains("VER"),
         }
     }
 
@@ -143,7 +160,8 @@ fn palabras(q: &str) -> Vec<String> {
 }
 
 fn es_cuenta_de_sistema(nombre: &str) -> bool {
-    plegar(nombre).contains("reportes")
+    let n = plegar(nombre);
+    n.contains("reportes") || n.starts_with("teams ")
 }
 
 /// "CACERES MANUEL ADRIAN" -> "Caceres Manuel Adrian".
@@ -160,7 +178,22 @@ pub fn nombre_lindo(s: &str) -> String {
         .join(" ")
 }
 
+const DIAS: [&str; 14] = [
+    "lun", "mar", "mie", "jue", "vie", "sab", "dom", "lunes", "martes", "miercoles", "jueves", "viernes", "sabado",
+    "domingo",
+];
+
+/// "MIE", "LUN_MAR_MIE_JUE", "Jueves"...
+fn es_dia(p: &str) -> bool {
+    let p = plegar(p);
+    !p.is_empty() && p.split('_').all(|d| DIAS.contains(&d))
+}
+
+/// "LUN_MAR_MIE_JUE" -> "Lunes/Martes/Miércoles/Jueves".
 pub fn dia_lindo(d: &str) -> String {
+    if d.contains('_') {
+        return d.split('_').map(dia_lindo).collect::<Vec<_>>().join("/");
+    }
     match plegar(d).as_str() {
         "lun" => "Lunes".into(),
         "mar" => "Martes".into(),
@@ -446,8 +479,10 @@ mod tests {
     fn incluye_periodo() {
         assert!(Periodo::Cuatrimestre(2026, 2).incluye("2026-2C"));
         assert!(!Periodo::Cuatrimestre(2026, 2).incluye("2026-1C"));
-        assert!(Periodo::Verano(2027).incluye("2027-VE"));
+        assert!(Periodo::Cuatrimestre(2026, 2).incluye("2026-ANUAL"));
+        assert!(Periodo::Verano(2027).incluye("2027-VERANO"));
         assert!(!Periodo::Verano(2027).incluye("2027-1C"));
+        assert!(!Periodo::Verano(2026).incluye("2026-ANUAL"));
     }
 
     #[test]
@@ -457,6 +492,14 @@ mod tests {
         assert_eq!(s.turno, "TARDE");
         assert_eq!(s.dia, "JUE");
         assert_eq!(s.materia, "FISICA GENERAL");
+        let s = Seccion::desde_nombre("x", "592786", "592786 - 2027- - SIN AULA - ONLINE - VIE - SIA-FACE/FARU");
+        assert_eq!((s.periodo.as_str(), s.turno.as_str(), s.dia.as_str()), ("2027", "ONLINE", "VIE"));
+        assert_eq!(s.materia, "SIA-FACE/FARU");
+        let s = Seccion::desde_nombre("x", "551100", "551100 - 2026-VERANO - ONLINE - LUN_MAR_MIE_JUE - INTRODUCCION A PYTHON");
+        assert_eq!((s.periodo.as_str(), s.dia.as_str()), ("2026-VERANO", "LUN_MAR_MIE_JUE"));
+        assert_eq!(dia_lindo(&s.dia), "Lunes/Martes/Miércoles/Jueves");
+        let s = Seccion::desde_nombre("x", "1", "1 - 2026-2C - NOCHE - MAR - MARKETING");
+        assert_eq!((s.dia.as_str(), s.materia.as_str()), ("MAR", "MARKETING"));
         let g = serde_json::json!({"id": "1", "displayName": "Algo", "mailNickname": "otro"});
         assert!(Seccion::desde_grupo(&g).is_none());
     }
@@ -466,6 +509,7 @@ mod tests {
         assert_eq!(plegar("CÁCERES Ñandú"), "caceres nandu");
         assert_eq!(nombre_lindo("CACERES MANUEL ADRIAN"), "Caceres Manuel Adrian");
         assert!(es_cuenta_de_sistema("Reportes UADE"));
+        assert!(es_cuenta_de_sistema("Teams Encuentros"));
         assert!(!es_cuenta_de_sistema("Godio Claudio Jose"));
         assert_eq!(codificar("a b'"), "a%20b%27");
     }
