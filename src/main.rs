@@ -92,7 +92,9 @@ impl Bot {
             return Ok(t);
         }
         let texto = consultar(&self.graph, nombre, &consulta, &texto_periodo).await?;
-        self.guardar(clave, texto.clone()).await;
+        if !texto.contains(uade::AVISO_INCOMPLETO) {
+            self.guardar(clave, texto.clone()).await;
+        }
         Ok(texto)
     }
 

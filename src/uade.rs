@@ -239,6 +239,12 @@ fn ordenar(secciones: &mut [(Seccion, Vec<String>)]) {
     });
 }
 
+/// Marca de una sección cuyos docentes Graph no devolvió.
+pub const NO_LEIDO: &str = "\u{0}";
+
+/// Texto que avisa que faltaron datos; las respuestas que lo tienen no se cachean.
+pub const AVISO_INCOMPLETO: &str = "no pude leer los docentes, probá de nuevo en un rato";
+
 /// Docentes (dueños) de cada sección, en el mismo orden.
 async fn docentes(graph: &Graph, secciones: &[Seccion]) -> Resultado<Vec<Vec<String>>> {
     let rutas: Vec<String> = secciones.iter().map(|s| format!("/groups/{}/owners?$select=displayName", s.id)).collect();
@@ -246,9 +252,10 @@ async fn docentes(graph: &Graph, secciones: &[Seccion]) -> Resultado<Vec<Vec<Str
     Ok(cuerpos
         .into_iter()
         .map(|c| {
-            let mut nombres: Vec<String> = c
-                .and_then(|b| b["value"].as_array().cloned())
-                .unwrap_or_default()
+            let Some(lista) = c.and_then(|b| b["value"].as_array().cloned()) else {
+                return vec![NO_LEIDO.to_string()];
+            };
+            let mut nombres: Vec<String> = lista
                 .iter()
                 .filter_map(|o| o["displayName"].as_str())
                 .filter(|n| !es_cuenta_de_sistema(n))
@@ -360,7 +367,13 @@ pub async fn por_codigo(graph: &Graph, numero: &str) -> Resultado<Option<(Seccio
 const LIMITE: usize = 1900;
 
 fn linea_seccion(s: &Seccion, profes: &[String], con_materia: bool) -> String {
-    let profes = if profes.is_empty() { "sin docente cargado".to_string() } else { profes.join(", ") };
+    let profes = if profes.first().map(String::as_str) == Some(NO_LEIDO) {
+        format!("_{AVISO_INCOMPLETO}_")
+    } else if profes.is_empty() {
+        "sin docente cargado".to_string()
+    } else {
+        profes.join(", ")
+    };
     let cuando = [nombre_lindo(&s.turno), dia_lindo(&s.dia)]
         .into_iter()
         .filter(|x| !x.is_empty())

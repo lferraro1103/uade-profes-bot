@@ -229,7 +229,37 @@ impl Graph {
 
     /// Varios GET en tandas de 20 ($batch). Devuelve el cuerpo de cada uno en
     /// orden, o None si ese pedido falló.
+    /// Los pedidos que Graph limita adentro de la tanda (429/5xx) se
+    /// reintentan hasta tres veces.
     pub async fn batch(&self, rutas: &[String]) -> Resultado<Vec<Option<Value>>> {
+        let mut salida: Vec<Option<Value>> = vec![None; rutas.len()];
+        let mut pendientes: Vec<usize> = (0..rutas.len()).collect();
+        for ronda in 0..4u32 {
+            if pendientes.is_empty() {
+                break;
+            }
+            if ronda > 0 {
+                tokio::time::sleep(Duration::from_secs(2u64.pow(ronda))).await;
+            }
+            let lote: Vec<String> = pendientes.iter().map(|&i| rutas[i].clone()).collect();
+            let respuestas = self.batch_una_vez(&lote).await?;
+            let mut siguen = Vec::new();
+            for (k, (status, cuerpo)) in respuestas.into_iter().enumerate() {
+                let i = pendientes[k];
+                if status == 200 {
+                    salida[i] = cuerpo;
+                } else if status == 429 || status >= 500 || status == 0 {
+                    siguen.push(i);
+                }
+            }
+            pendientes = siguen;
+        }
+        Ok(salida)
+    }
+
+    /// Una pasada de $batch: (status, cuerpo) por pedido, en orden. Status 0
+    /// si la respuesta no vino.
+    async fn batch_una_vez(&self, rutas: &[String]) -> Resultado<Vec<(u64, Option<Value>)>> {
         let mut salida = Vec::with_capacity(rutas.len());
         for tanda in rutas.chunks(20) {
             let pedidos: Vec<Value> = tanda
@@ -262,7 +292,10 @@ impl Graph {
             for i in 0..tanda.len() {
                 let id = i.to_string();
                 let r = lista.iter().find(|x| x["id"].as_str() == Some(id.as_str()));
-                salida.push(r.filter(|x| x["status"].as_u64() == Some(200)).map(|x| x["body"].clone()));
+                salida.push(match r {
+                    Some(x) => (x["status"].as_u64().unwrap_or(0), Some(x["body"].clone())),
+                    None => (0, None),
+                });
             }
         }
         Ok(salida)
