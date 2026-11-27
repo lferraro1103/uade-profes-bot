@@ -43,7 +43,40 @@ Todo lo que el bot responde es lo que esa cuenta ya puede ver en el directorio d
 
 4. Levantalo y usá `/vincular` desde Discord para iniciar sesión con tu cuenta de UADE.
 
-En `deploy/` hay un servicio de systemd de ejemplo.
+En `deploy/` hay un servicio de systemd de ejemplo y `set-token.sh`, que lee el token de Discord por la entrada estándar y lo guarda en `/etc/uade-profes-bot.env` sin que quede en el historial de la terminal:
+
+```sh
+read -rs T && echo "$T" | sudo deploy/set-token.sh
+```
+
+## Modo consola
+
+El mismo binario responde sin Discord, útil para probar o para vincular la cuenta desde el servidor:
+
+```sh
+uade-profes-bot vincular
+uade-profes-bot materia "Programacion III" [periodo]
+uade-profes-bot profesor "Caceres Manuel" [periodo]
+uade-profes-bot codigo 580383
+```
+
+Usa el mismo `DATA_DIR` que el servicio, así que corrélo con el mismo usuario (por ejemplo `sudo -u uade-profes env DATA_DIR=/var/lib/uade-profes-bot uade-profes-bot ...`).
+
+## Actualizar
+
+```sh
+git pull
+cargo build --release
+sudo install -m 755 target/release/uade-profes-bot /usr/local/bin/
+sudo systemctl restart uade-profes-bot
+```
+
+Compilar en release necesita alrededor de 2 GB de RAM; el bot en marcha usa menos de 10 MB.
+
+## Límites
+
+- Si Microsoft limita las consultas, el bot reintenta. Si igual no puede leer los docentes de una comisión, lo dice en la respuesta y no la guarda en caché.
+- Las respuestas se guardan 30 minutos en memoria.
 
 ## Licencia
 
