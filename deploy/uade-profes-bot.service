@@ -1,0 +1,20 @@
+[Unit]
+Description=UADE Profes Bot (Discord)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=/etc/uade-profes-bot.env
+ExecStart=/usr/local/bin/uade-profes-bot
+User=uade-profes
+StateDirectory=uade-profes-bot
+WorkingDirectory=/var/lib/uade-profes-bot
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
