@@ -11,7 +11,12 @@ Está hecho en Rust para que consuma poco: corre con unos pocos MB de RAM.
 | `/materia nombre:<materia> [periodo]` | Comisiones de la materia, con turno, día y docentes |
 | `/profesor nombre:<apellido nombre> [periodo]` | Materias y comisiones que tiene a cargo un docente |
 | `/codigo numero:<número>` | Docentes de una comisión por su número de equipo de Teams |
+| `/seguir materia:<materia>` | Una vez por día, a la misma hora en que lo pediste, avisa en ese canal si aparecieron equipos nuevos de la materia (y quién los da) o si no hubo novedades |
+| `/seguimientos` | Las materias que seguís |
+| `/dejar-de-seguir materia:<materia>` | Corta el aviso diario |
 | `/vincular` | Solo operadores: inicia sesión de Microsoft por código |
+
+Los seguimientos se guardan en `DATA_DIR/seguimientos.json`, así que sobreviven a los reinicios. Hasta 10 por persona. Si el bot no puede escribir en el canal, manda el aviso por mensaje privado.
 
 `periodo` es opcional. Por defecto se usa el que corresponde a la fecha de la consulta: enero y febrero son el verano, de marzo a julio el 1er cuatrimestre y de agosto a diciembre el 2do. También acepta `2026-1C`, `2C`, `verano 2027` o `todos`.
 

@@ -269,6 +269,21 @@ async fn docentes(graph: &Graph, secciones: &[Seccion]) -> Resultado<Vec<Vec<Str
 
 /// Comisiones de una materia en el período, con sus docentes.
 pub async fn por_materia(graph: &Graph, q: &str, periodo: &Periodo) -> Resultado<Vec<(Seccion, Vec<String>)>> {
+    let mut secciones = secciones_de_materia(graph, q, periodo).await?;
+    secciones.truncate(60);
+    con_docentes(graph, secciones).await
+}
+
+/// Agrega los docentes a cada sección y ordena.
+pub async fn con_docentes(graph: &Graph, secciones: Vec<Seccion>) -> Resultado<Vec<(Seccion, Vec<String>)>> {
+    let profes = docentes(graph, &secciones).await?;
+    let mut salida: Vec<(Seccion, Vec<String>)> = secciones.into_iter().zip(profes).collect();
+    ordenar(&mut salida);
+    Ok(salida)
+}
+
+/// Todas las comisiones (equipos) de una materia en el período, sin docentes.
+pub async fn secciones_de_materia(graph: &Graph, q: &str, periodo: &Periodo) -> Resultado<Vec<Seccion>> {
     let ws = palabras(q);
     if ws.is_empty() {
         return Ok(Vec::new());
@@ -292,11 +307,7 @@ pub async fn por_materia(graph: &Graph, q: &str, periodo: &Periodo) -> Resultado
     if secciones.iter().any(|s| palabras(&s.materia).join(" ") == buscada) {
         secciones.retain(|s| palabras(&s.materia).join(" ") == buscada);
     }
-    secciones.truncate(60);
-    let profes = docentes(graph, &secciones).await?;
-    let mut salida: Vec<(Seccion, Vec<String>)> = secciones.into_iter().zip(profes).collect();
-    ordenar(&mut salida);
-    Ok(salida)
+    Ok(secciones)
 }
 
 pub struct Profesor {
@@ -366,7 +377,7 @@ pub async fn por_codigo(graph: &Graph, numero: &str) -> Resultado<Option<(Seccio
 
 const LIMITE: usize = 1900;
 
-fn linea_seccion(s: &Seccion, profes: &[String], con_materia: bool) -> String {
+pub fn linea_seccion(s: &Seccion, profes: &[String], con_materia: bool) -> String {
     let profes = if profes.first().map(String::as_str) == Some(NO_LEIDO) {
         format!("_{AVISO_INCOMPLETO}_")
     } else if profes.is_empty() {
@@ -387,7 +398,7 @@ fn linea_seccion(s: &Seccion, profes: &[String], con_materia: bool) -> String {
 }
 
 /// Junta líneas sin pasarse del límite de Discord.
-fn juntar(encabezado: String, lineas: Vec<String>) -> String {
+pub fn juntar(encabezado: String, lineas: Vec<String>) -> String {
     let mut out = encabezado;
     let total = lineas.len();
     for (i, l) in lineas.into_iter().enumerate() {
